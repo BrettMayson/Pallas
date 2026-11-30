@@ -69,13 +69,12 @@ fn main() {
         let mut modified = SystemTime::UNIX_EPOCH;
         for addon in std::fs::read_dir(dir.path().join("addons")).expect("can't read addons dir") {
             let addon = addon.expect("can't read addon");
-            match addon
+            let ext = addon
                 .path()
                 .extension()
-                .expect("can't get extension")
-                .to_str()
-                .expect("can't convert ext to str")
-            {
+                .and_then(|e| e.to_str())
+                .map(str::to_lowercase);
+            match ext.as_deref().unwrap_or_default() {
                 "pbo" => {
                     maybe_addons.push(addon.path());
                     let meta = addon.metadata().expect("can't read metadata");
@@ -117,16 +116,8 @@ fn main() {
 
         keys.insert(
             dir_name.to_string(),
-            BIPrivateKey::generate(
-                2048,
-                &format!(
-                    "pallas_{}",
-                    dir.file_name()
-                        .to_str()
-                        .expect("can't convert dir name to string")
-                ),
-            )
-            .expect("can't generate private key"),
+            BIPrivateKey::generate(2048, &authority_name(&dir_name))
+                .expect("can't generate private key"),
         );
 
         for addon in std::fs::read_dir(dir.path().join("addons")).expect("can't read addons dir") {
@@ -176,11 +167,12 @@ fn main() {
                 )
                 .expect("can't sign pbo");
             let addon_sig = addon.with_extension(format!(
-                "pbo.pallas_{}.bisign",
-                authority
-                    .to_str()
-                    .expect("can't convert dir name to string")
-                    .trim_start_matches('@')
+                "pbo.{}.bisign",
+                authority_name(
+                    authority
+                        .to_str()
+                        .expect("can't convert dir name to string")
+                )
             ));
             sig.write(&mut File::create(addon_sig).expect("can't create bisign"))
                 .expect("can't write bisign");
@@ -210,23 +202,33 @@ fn main() {
                 }
             }
         }
-        std::fs::create_dir(mod_folder.join("keys")).expect("can't create keys dir");
+        std::fs::create_dir_all(mod_folder.join("keys")).expect("can't create keys dir");
         private
             .to_public_key()
             .write(
                 &mut File::create(mod_folder.join("keys").join(format!(
-                        "pallas_{}.bikey",
+                    "{}.bikey",
+                    authority_name(
                         mod_folder
                             .file_name()
                             .expect("can't get file name")
                             .to_str()
                             .expect("can't convert dir name to string")
-                            .trim_start_matches('@')
-                    )))
+                    )
+                )))
                 .expect("can't create bikey"),
             )
             .expect("can't write bikey");
     }
     pb.finish_with_message("Done, created private keys and signed addons");
     new_state.save(src_dir).expect("can't save state");
+}
+
+/// The authority name for a mod folder (e.g. `@CBA_A3` -> `pallas_cba_a3`).
+///
+/// It is written inside the .bikey and every .bisign, and is also used in
+/// their file names, so all three must match exactly. Lowercase so it still
+/// matches on case-sensitive filesystems (Linux servers).
+fn authority_name(dir_name: &str) -> String {
+    format!("pallas_{}", dir_name.trim_start_matches('@').to_lowercase())
 }
